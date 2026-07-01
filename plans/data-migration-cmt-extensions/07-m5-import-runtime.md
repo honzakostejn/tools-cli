@@ -8,18 +8,22 @@ A new in-process post-processor runs as Phase B of `txc data package import`:
 
 ```
 import command
- ├─ Phase A: existing CMT engine (subprocess)
- │     - creates/updates records
- │     - applies CMT-known ownerid, statecode/statuscode (will be overridden by Phase B if sidecars say so)
+ ├─ Phase A / A': import records into Dataverse
+ │     Phase A  (--import-engine cmt, default): CMT subprocess engine
+ │     Phase A' (--import-engine txc):          native UpsertMultiple engine (see M7)
  │
  └─ Phase B: PostImportRunner (new, in-process)
        1. Load manifest + sidecars
        2. Resolve all references (ids, alt keys -> guids) using KeyResolver
        3. Execute steps in postimport order, each step batched
        4. Emit a structured run report
+       (runs after Phase A or Phase A'; skipped when no txc-package.xml)
 ```
 
 Phase B is skipped automatically when no `txc-package.xml` is present (back-compat).
+
+> The TXC import engine (Phase A') is designed and implemented in **M7** (`12-m7-txc-import-engine.md`).
+> M5 Phase B is orthogonal to which engine ran Phase A.
 
 ## Request Headers (from manifest `<options>`)
 
@@ -249,8 +253,9 @@ Unknown types → hard error with helpful list of supported types.
 ## Per-Step CLI Flags (added to `import`)
 
 ```
---skip-postimport               # run Phase A only
---postimport-only               # skip Phase A, assume CMT already ran
+--import-engine cmt|txc         # select import engine: cmt (default) or txc (M7). Phase B runs after either.
+--skip-postimport               # run Phase A/A' only
+--postimport-only               # skip Phase A/A', assume CMT already ran
 --continue-on-error             # let steps continue past errors (manifest can override)
 --dry-run                       # plan + report; do not call Dataverse
 --report <path>                 # write the structured run report (JSON)

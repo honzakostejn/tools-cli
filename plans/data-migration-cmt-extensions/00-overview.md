@@ -76,6 +76,7 @@ See `09-research-findings.md` for detailed analysis of both scenarios and CMT in
 | M5 | Import runtime + post-import operations | `07-m5-import-runtime.md` |
 | M5b | Imperative extensibility hooks (deferred) | `07-m5-import-runtime.md` |
 | M6 | Post-import state validation | `08-m6-validate-state.md` |
+| M7 | TXC import engine (`--import-engine txc`, UpsertMultiple, `data_keys.xml`) | `12-m7-txc-import-engine.md` |
 
 Plus:
 - `01-assessment.md` — existing codebase state
@@ -115,6 +116,7 @@ txc data package export-xlsx       --package <dir> -o review.xlsx          # NEW
 txc data package validate-state    --package <dir> --profile <name>        # NEW: post-import validation
 txc data package export            --schema data_schema.xml -o ...         # existing
 txc data package import            <package-path>                          # existing, extended
+                                   [--import-engine cmt|txc]               # NEW: select import engine
 ```
 
 A package on disk looks like:

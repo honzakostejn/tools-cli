@@ -8,7 +8,7 @@ This file captures the research that informs the rest of the plan. Cite when rev
 
 | Command | Class | Notes |
 |---|---|---|
-| `data package import` | `DataPackageImportCliCommand` | Wraps CMT `ImportCrmDataHandler` via `CmtImportRunner` (subprocess). Supports `--connection-count`, `--batch-mode`, `--batch-size`, `--override-safety-checks`, `--prefetch-limit`. |
+| `data package import` | `DataPackageImportCliCommand` | Wraps CMT `ImportCrmDataHandler` via `CmtImportRunner` (subprocess). Supports `--connection-count`, `--batch-mode`, `--batch-size`, `--override-safety-checks`, `--prefetch-limit`. M7 adds `--import-engine txc` for the native TXC UpsertMultiple import outside of legacy CMT. |
 | `data package export` | `DataPackageExportCliCommand` | Wraps CMT `ExportCrmDataHandler` via `CmtExportRunner`. Supports `--export-files`, `--zip`, `--overwrite`. Requires a `--schema` file. |
 | `data package convert` | `DataPackageConvertCliCommand` | Local XLSX → CMT data XML. Naïve: no type coercion, no schema awareness, table per worksheet table. |
 | `data model convert` | `DataModelConvertCliCommand` | Solution model → DBML / SQL / EDMX / Ribbon. Not directly relevant but useful inspiration for "schema in, artifact out" pattern. |

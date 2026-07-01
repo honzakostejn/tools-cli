@@ -41,6 +41,7 @@ These were settled through clarifying questions with the requester. Capture cont
 - **Deterministic GUIDs.** MD5 hash of entity name + alternate key values — matches existing txc HTTP endpoint.
 - **XLSX round-trip.** Schema → template → fill → convert back to `data.xml`. Reverse direction (data.xml → XLSX) added as M4b.
 - **CMT engine is a black box.** It runs in a subprocess via `LegacyAssemblyHostSubprocess`. We do not patch it. All extensions sit alongside it (Phase B post-processor).
+- **`--import-engine cmt|txc` (M7).** The TXC engine (`--import-engine txc`) is a new `IDataPackageService` implementation (`DataverseTxcImportService`). Both implementations are registered as **keyed** `IDataPackageService` (`AddKeyedSingleton<IDataPackageService, DataverseDataPackageService>("cmt")` and `AddKeyedSingleton<IDataPackageService, DataverseTxcImportService>("txc")`). The CLI resolves by key (`GetRequiredKeyedService<IDataPackageService>(importEngine)`) — this enforces the correct concrete type and prevents accidental cross-engine resolution. `ImportAsync` gains two optional bool params (`bypassPlugins`, `suppressFlows`) that the CMT service ignores. `data_keys.xml` is the alternate key source (same file as M5 Mechanism A). Phase B (M5) runs after either engine.
 - **No new DSL.** Sidecars are XML in the same style as CMT files.
 - **Post-import bypass defaults are conservative.** Bypass headers are available, but Phase B steps should default to normal Dataverse business logic unless the package, entity, or step explicitly opts in.
 
