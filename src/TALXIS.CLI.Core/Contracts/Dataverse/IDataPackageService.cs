@@ -32,6 +32,8 @@ public interface IDataPackageService
         bool overrideSafetyChecks,
         int prefetchLimit,
         bool verbose,
+        bool bypassPlugins,
+        bool suppressFlows,
         CancellationToken ct);
 
     Task<DataPackageExportResult> ExportAsync(

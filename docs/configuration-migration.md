@@ -137,11 +137,14 @@ txc data package import <path> [options]
 | Argument / Option | Alias | Required | Default | Description |
 |---|---|---|---|---|
 | `<path>` *(argument)* | — | **Yes** | — | Path to the CMT data package (`.zip` file or folder containing `data.xml` and `data_schema.xml`). |
+| `--import-engine <cmt\|txc>` | — | No | `cmt` | Import engine to use. `cmt` uses the legacy CMT subprocess. `txc` uses native in-process `UpsertMultiple` import and requires `data_keys.xml` in the package. |
 | `--connection-count <N>` | — | No | `1` | How many parallel connections to open against the environment. More connections = faster import for large datasets. Each connection authenticates separately. |
 | `--batch-mode` | — | No | `false` | Send records in batches instead of one-by-one. Much faster for large imports. Batches use `ExecuteMultiple` or `UpsertMultiple` depending on org version. |
 | `--batch-size <N>` | — | No | `600` | How many records to send per batch request. Only used when `--batch-mode` is on. Lower values are safer, higher values are faster. |
 | `--override-safety-checks` | — | No | `false` | **DANGEROUS:** Skip all duplicate checking. Every record will be created as new, even if it already exists. Use only when importing into a clean empty environment. |
 | `--prefetch-limit <N>` | — | No | `4000` | How many existing records to load into memory per entity for faster duplicate detection. If an entity has more records than this limit, each record is checked individually against the server (slower). Increase for large entities. |
+| `--bypass-plugins` | — | No | `false` | Sets `BypassCustomPluginExecution=true` on TXC import requests. Only applies to `--import-engine txc`. |
+| `--suppress-flows` | — | No | `false` | Sets `MSCRM.SuppressCallbackRegistrationExpanderJob=true` on TXC import requests. Only applies to `--import-engine txc`. |
 | `--profile <name>` | `-p` | No | *(active profile)* | Profile name to resolve (falls back to `TXC_PROFILE`, workspace pin, or global active). |
 | `--verbose` | — | No | `false` | Emit verbose logging for this invocation. |
 
@@ -152,6 +155,17 @@ txc data package import data.zip \
   --connection-count 4 \
   --batch-mode \
   --batch-size 200 \
+  --profile staging
+```
+
+**Example - TXC engine with alternate keys:**
+
+```bash
+txc data package import data.zip \
+  --import-engine txc \
+  --batch-size 200 \
+  --bypass-plugins \
+  --suppress-flows \
   --profile staging
 ```
 
@@ -657,6 +671,8 @@ For image columns, use `type="imagedata"`:
 ## 8. Import Tuning Options
 
 The import command exposes several options that control parallelism, batching, and duplicate detection. Understanding what these do internally helps you pick the right values.
+
+> Note: This section describes the legacy `--import-engine cmt` path. Under `--import-engine txc`, `--batch-size` is used, while `--connection-count`, `--batch-mode`, `--override-safety-checks`, and `--prefetch-limit` are ignored.
 
 ### `--connection-count N`
 

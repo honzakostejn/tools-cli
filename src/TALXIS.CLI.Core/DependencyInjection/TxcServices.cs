@@ -42,6 +42,13 @@ public static class TxcServices
         return _provider.GetRequiredService<T>();
     }
 
+    public static T GetRequiredKeyedService<T>(object? serviceKey) where T : notnull
+    {
+        if (_provider is null)
+            throw new InvalidOperationException("TxcServices.Initialize has not been called.");
+        return _provider.GetRequiredKeyedService<T>(serviceKey);
+    }
+
     public static T? GetOptional<T>() where T : class
     {
         return _provider?.GetService<T>();

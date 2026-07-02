@@ -77,7 +77,7 @@ public class DataPackageExportCliCommand : ProfiledCliCommand
         // CMT always produces a zip. When folder output is requested, export to a temp zip first.
         var exportPath = Zip ? Output : Path.Combine(Path.GetTempPath(), $"txc-export-{Guid.NewGuid():N}.zip");
 
-        var service = TxcServices.Get<IDataPackageService>();
+        var service = TxcServices.GetRequiredKeyedService<IDataPackageService>("cmt");
         var result = await service.ExportAsync(Profile, Schema, exportPath, ExportFiles, Verbose, CancellationToken.None).ConfigureAwait(false);
 
         if (result.InteractiveAuthRequired)

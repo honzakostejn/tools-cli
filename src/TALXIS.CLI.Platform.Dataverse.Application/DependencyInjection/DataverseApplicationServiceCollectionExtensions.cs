@@ -14,7 +14,8 @@ public static class DataverseApplicationServiceCollectionExtensions
     public static IServiceCollection AddTxcDataverseApplication(this IServiceCollection services)
     {
         services.AddSingleton<ISolutionInventoryService, DataverseSolutionInventoryService>();
-        services.AddSingleton<IDataPackageService, DataverseDataPackageService>();
+        services.AddKeyedSingleton<IDataPackageService, DataverseDataPackageService>("cmt");
+        services.AddKeyedSingleton<IDataPackageService, DataverseTxcImportService>("txc");
         services.AddSingleton<ISolutionUninstallService, DataverseSolutionUninstallService>();
         services.AddSingleton<ISolutionImportService, DataverseSolutionImportService>();
         services.AddSingleton<IDeploymentHistoryService, DataverseDeploymentHistoryService>();

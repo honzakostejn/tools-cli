@@ -42,6 +42,18 @@ public class DataPackageImportCliCommand : ProfiledCliCommand
     [DefaultValue(4000)]
     public int PrefetchLimit { get; set; } = 4000;
 
+    [CliOption(Name = "--import-engine", Description = "Import engine to use. 'cmt' uses the legacy CMT subprocess (default). 'txc' uses the native txc UpsertMultiple engine (requires data_keys.xml in the package).", Required = false)]
+    [DefaultValue("cmt")]
+    public string ImportEngine { get; set; } = "cmt";
+
+    [CliOption(Name = "--bypass-plugins", Description = "Set BypassCustomPluginExecution=true on requests. Only applies to --import-engine txc.", Required = false)]
+    [DefaultValue(false)]
+    public bool BypassPlugins { get; set; }
+
+    [CliOption(Name = "--suppress-flows", Description = "Suppress Power Automate callback jobs (MSCRM.SuppressCallbackRegistrationExpanderJob). Only applies to --import-engine txc.", Required = false)]
+    [DefaultValue(false)]
+    public bool SuppressFlows { get; set; }
+
     protected override async Task<int> ExecuteAsync()
     {
         if (string.IsNullOrWhiteSpace(Data))
@@ -56,8 +68,27 @@ public class DataPackageImportCliCommand : ProfiledCliCommand
             return ExitValidationError;
         }
 
-        var service = TxcServices.Get<IDataPackageService>();
-        var result = await service.ImportAsync(Profile, Data, ConnectionCount, BatchMode, BatchSize, OverrideSafetyChecks, PrefetchLimit, Verbose, CancellationToken.None).ConfigureAwait(false);
+        var importEngine = (ImportEngine ?? string.Empty).Trim().ToLowerInvariant();
+        if (importEngine is not ("cmt" or "txc"))
+        {
+            Logger.LogError("Unknown import engine '{ImportEngine}'. Valid values: cmt, txc.", ImportEngine);
+            return ExitValidationError;
+        }
+
+        var service = TxcServices.GetRequiredKeyedService<IDataPackageService>(importEngine);
+        var result = await service.ImportAsync(
+                Profile,
+                Data,
+                ConnectionCount,
+                BatchMode,
+                BatchSize,
+                OverrideSafetyChecks,
+                PrefetchLimit,
+                Verbose,
+                BypassPlugins,
+                SuppressFlows,
+                CancellationToken.None)
+            .ConfigureAwait(false);
 
         if (result.InteractiveAuthRequired)
         {

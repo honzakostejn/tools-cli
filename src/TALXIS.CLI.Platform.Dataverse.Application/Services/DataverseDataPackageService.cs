@@ -18,8 +18,14 @@ internal sealed class DataverseDataPackageService : IDataPackageService
         bool overrideSafetyChecks,
         int prefetchLimit,
         bool verbose,
+        bool bypassPlugins,
+        bool suppressFlows,
         CancellationToken ct)
     {
+        // these properties are not used in the CMT import engine
+        _ = bypassPlugins;
+        _ = suppressFlows;
+
         try
         {
             await DataverseCommandBridge.PrimeTokenAsync(profileName, ct).ConfigureAwait(false);
