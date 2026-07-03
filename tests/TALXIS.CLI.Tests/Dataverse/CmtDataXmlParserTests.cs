@@ -20,6 +20,8 @@ public class CmtDataXmlParserTests
       <field name="statuscode" type="status" />
       <field name="createdon" type="datetime" />
       <field name="donotemail" type="boolean" />
+      <field name="donotphone" type="bool" />
+      <field name="customnumber" type="number" />
       <field name="primarycontactid" type="lookup" />
     </fields>
   </entity>
@@ -39,6 +41,8 @@ public class CmtDataXmlParserTests
         <field name="statuscode" value="1" />
         <field name="createdon" value="2026-01-02T03:04:05Z" />
         <field name="donotemail" value="true" />
+        <field name="donotphone" value="1" />
+        <field name="customnumber" value="123" />
         <field name="primarycontactid" value="{contactId}" lookupentity="contact" />
       </record>
     </records>
@@ -58,10 +62,50 @@ public class CmtDataXmlParserTests
         Assert.Equal(1, Assert.IsType<OptionSetValue>(record["statuscode"]).Value);
         Assert.Equal(DateTimeKind.Utc, Assert.IsType<DateTime>(record["createdon"]).Kind);
         Assert.True(Assert.IsType<bool>(record["donotemail"]));
+        Assert.True(Assert.IsType<bool>(record["donotphone"]));
+        Assert.Equal(123, Assert.IsType<int>(record["customnumber"]));
 
         var reference = Assert.IsType<EntityReference>(record["primarycontactid"]);
         Assert.Equal("contact", reference.LogicalName);
         Assert.Equal(contactId, reference.Id);
+    }
+
+    [Fact]
+    public void Parse_ParsesEntityReference_FromEntityReferenceSchemaTypeAndLookupType()
+    {
+        using var temp = new TempDir();
+        File.WriteAllText(Path.Combine(temp.Path, "data_schema.xml"), """
+<entities>
+  <entity name="ntg_affectedlandparcelowner">
+    <fields>
+      <field name="ntg_affectedlandparcelownerid" type="guid" />
+      <field name="ntg_landparcelownerid" type="entityreference" lookupType="talxis_landparcelowner" />
+    </fields>
+  </entity>
+</entities>
+""");
+
+        var ownerId = Guid.NewGuid();
+        File.WriteAllText(Path.Combine(temp.Path, "data.xml"), $"""
+<entities>
+  <entity name="ntg_affectedlandparcelowner">
+    <records>
+      <record id="{Guid.NewGuid()}">
+        <field name="ntg_affectedlandparcelownerid" value="{Guid.NewGuid()}" />
+        <field name="ntg_landparcelownerid" value="{ownerId}" />
+      </record>
+    </records>
+  </entity>
+</entities>
+""");
+
+        var parsed = CmtDataXmlParser.Parse(temp.Path);
+        var entityRecords = Assert.Single(parsed);
+        var record = Assert.Single(entityRecords.Records);
+
+        var reference = Assert.IsType<EntityReference>(record["ntg_landparcelownerid"]);
+        Assert.Equal("talxis_landparcelowner", reference.LogicalName);
+        Assert.Equal(ownerId, reference.Id);
     }
 
     [Fact]

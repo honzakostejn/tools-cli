@@ -9,7 +9,6 @@ using TALXIS.CLI.Core.Abstractions;
 using TALXIS.CLI.Core.Contracts.Dataverse;
 using TALXIS.CLI.Logging;
 using TALXIS.CLI.Platform.Dataverse.Application.Cmt;
-using TALXIS.CLI.Platform.Dataverse.Application.Sdk;
 using TALXIS.CLI.Platform.Dataverse.Runtime;
 
 namespace TALXIS.CLI.Platform.Dataverse.Application.Services;
@@ -80,63 +79,16 @@ internal sealed class DataverseTxcImportService : IDataPackageService
 
             using var conn = await DataverseCommandBridge.ConnectAsync(profileName, ct).ConfigureAwait(false);
 
-            var keyFieldMap = new Dictionary<string, IReadOnlyList<string>>(StringComparer.OrdinalIgnoreCase);
-            foreach (var entityRecords in parsedEntities)
-            {
-                var keyFields = keyDictionary.GetKeyFieldsForEntity(entityRecords.EntityLogicalName);
-                if (keyFields.Count == 0)
-                {
-                    return new DataPackageImportResult(
-                        false,
-                        $"Entity '{entityRecords.EntityLogicalName}' in data.xml has no key declaration in data_keys.xml.",
-                        InteractiveAuthRequired: false);
-                }
-
-                var isRegistered = await ValidateAlternateKeyRegistrationAsync(
-                    conn,
-                    entityRecords.EntityLogicalName,
-                    keyFields,
-                    ct).ConfigureAwait(false);
-
-                if (!isRegistered)
-                {
-                    var keyList = string.Join(", ", keyFields);
-                    return new DataPackageImportResult(
-                        false,
-                        $"Entity '{entityRecords.EntityLogicalName}' key declaration [{keyList}] is not registered as a Dataverse alternate key.",
-                        InteractiveAuthRequired: false);
-                }
-
-                keyFieldMap[entityRecords.EntityLogicalName] = keyFields;
-            }
+            var keyFieldMap = await BuildKeyFieldMapAsync(parsedEntities, keyDictionary, conn, ct).ConfigureAwait(false);
 
             foreach (var entityRecords in parsedEntities)
             {
-                var keyFields = keyFieldMap[entityRecords.EntityLogicalName];
+                var (keyFields, usePrimaryKey) = keyFieldMap[entityRecords.EntityLogicalName];
                 foreach (var batch in entityRecords.Records.Chunk(safeBatchSize))
                 {
                     ct.ThrowIfCancellationRequested();
 
-                    var targets = new EntityCollection { EntityName = entityRecords.EntityLogicalName };
-                    foreach (var sourceRecord in batch)
-                    {
-                        var keyAttributes = new KeyAttributeCollection();
-                        foreach (var keyField in keyFields)
-                        {
-                            if (!sourceRecord.Attributes.TryGetValue(keyField, out var keyValue) || keyValue is null)
-                                throw new InvalidOperationException($"Entity '{entityRecords.EntityLogicalName}' record is missing key field '{keyField}'.");
-                            keyAttributes[keyField] = keyValue;
-                        }
-
-                        var target = new Entity(entityRecords.EntityLogicalName, keyAttributes);
-                        foreach (var attribute in sourceRecord.Attributes)
-                        {
-                            if (keyFields.Contains(attribute.Key, StringComparer.OrdinalIgnoreCase))
-                                continue;
-                            target.Attributes[attribute.Key] = attribute.Value;
-                        }
-                        targets.Entities.Add(target);
-                    }
+                    var targets = BuildTargetCollection(entityRecords.EntityLogicalName, batch, keyFields, usePrimaryKey);
 
                     var request = new UpsertMultipleRequest { Targets = targets };
                     if (bypassPlugins)
@@ -147,11 +99,13 @@ internal sealed class DataverseTxcImportService : IDataPackageService
                     try
                     {
                         await ExecuteWithRetryAsync(conn, request, ct).ConfigureAwait(false);
+                        _logger.LogInformation("Entity '{Entity}' batch of {Count} records processed successfully.", entityRecords.EntityLogicalName, batch.Count().ToString());
                     }
                     catch (Exception ex)
                     {
                         var message = $"Entity '{entityRecords.EntityLogicalName}' batch failed: {ex.Message}";
                         _logger.LogError(ex, "TXC import batch failed for entity {Entity}", entityRecords.EntityLogicalName);
+                        _logger.LogError(message);
                         failures.Add(message);
                     }
                 }
@@ -223,7 +177,124 @@ internal sealed class DataverseTxcImportService : IDataPackageService
             throw new FileNotFoundException($"Required file '{fileName}' was not found in package folder '{workingFolder}'.", path);
     }
 
-    private static async Task<bool> ValidateAlternateKeyRegistrationAsync(
+    private static async Task<Dictionary<string, (IReadOnlyList<string> KeyFields, bool UsePrimaryKey)>> BuildKeyFieldMapAsync(
+        IReadOnlyList<CmtEntityRecords> parsedEntities,
+        KeyDictionary keyDictionary,
+        DataverseConnection conn,
+        CancellationToken ct)
+    {
+        var registrations = await Task.WhenAll(parsedEntities.Select(async entityRecords =>
+        {
+            var keyFields = keyDictionary.GetKeyFieldsForEntity(entityRecords.EntityLogicalName);
+            if (keyFields.Count == 0)
+            {
+                throw new InvalidOperationException(
+                    $"Entity '{entityRecords.EntityLogicalName}' in data.xml has no key declaration in data_keys.xml.");
+            }
+
+            var keyRegistration = await ValidateKeyRegistrationAsync(
+                conn,
+                entityRecords.EntityLogicalName,
+                keyFields,
+                ct).ConfigureAwait(false);
+
+            if (!keyRegistration.IsRegistered)
+            {
+                var keyList = string.Join(", ", keyFields);
+                throw new InvalidOperationException(
+                    $"Entity '{entityRecords.EntityLogicalName}' key declaration [{keyList}] is not registered as a Dataverse alternate key or primary key.");
+            }
+
+            return new
+            {
+                entityRecords.EntityLogicalName,
+                KeyFields = keyFields,
+                keyRegistration.UsesPrimaryKey
+            };
+        })).ConfigureAwait(false);
+
+        return registrations.ToDictionary(
+            entry => entry.EntityLogicalName,
+            entry => ((IReadOnlyList<string>)entry.KeyFields, entry.UsesPrimaryKey),
+            StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static EntityCollection BuildTargetCollection(
+        string entityLogicalName,
+        IEnumerable<Entity> sourceRecords,
+        IReadOnlyList<string> keyFields,
+        bool usePrimaryKey)
+    {
+        return new EntityCollection(sourceRecords
+            .Select(sourceRecord => BuildTargetEntity(entityLogicalName, sourceRecord, keyFields, usePrimaryKey))
+            .ToList())
+        {
+            EntityName = entityLogicalName
+        };
+    }
+
+    private static Entity BuildTargetEntity(
+        string entityLogicalName,
+        Entity sourceRecord,
+        IReadOnlyList<string> keyFields,
+        bool usePrimaryKey)
+    {
+        var target = usePrimaryKey
+            ? new Entity(entityLogicalName, ParsePrimaryKeyRecordId(entityLogicalName, sourceRecord, keyFields[0]))
+            : new Entity(entityLogicalName, BuildAlternateKeyAttributes(entityLogicalName, sourceRecord, keyFields));
+
+        foreach (var attribute in CloneEntityAttributes(sourceRecord, keyFields))
+            target.Attributes[attribute.Key] = attribute.Value;
+
+        return target;
+    }
+
+    private static Guid ParsePrimaryKeyRecordId(string entityLogicalName, Entity sourceRecord, string primaryKeyField)
+    {
+        if (!sourceRecord.Attributes.TryGetValue(primaryKeyField, out var keyValue) || keyValue is null)
+            throw new InvalidOperationException($"Entity '{entityLogicalName}' record is missing key field '{primaryKeyField}'.");
+
+        return keyValue switch
+        {
+            Guid guid => guid,
+            string text when Guid.TryParse(text, out var parsedGuid) => parsedGuid,
+            _ => throw new InvalidOperationException(
+                $"Entity '{entityLogicalName}' record key field '{primaryKeyField}' is not a valid GUID.")
+        };
+    }
+
+    private static KeyAttributeCollection BuildAlternateKeyAttributes(
+        string entityLogicalName,
+        Entity sourceRecord,
+        IReadOnlyList<string> keyFields)
+    {
+        var attributes = keyFields
+            .Select(keyField => new
+            {
+                KeyField = keyField,
+                Value = sourceRecord.Attributes.TryGetValue(keyField, out var keyValue) && keyValue is not null
+                    ? keyValue
+                    : throw new InvalidOperationException(
+                        $"Entity '{entityLogicalName}' record is missing key field '{keyField}'.")
+            })
+            .ToDictionary(pair => pair.KeyField, pair => pair.Value, StringComparer.OrdinalIgnoreCase);
+
+        var keyAttributes = new KeyAttributeCollection();
+        foreach (var attribute in attributes)
+            keyAttributes[attribute.Key] = attribute.Value;
+        return keyAttributes;
+    }
+
+    private static IEnumerable<KeyValuePair<string, object>> CloneEntityAttributes(
+        Entity sourceRecord,
+        IReadOnlyList<string> keyFields)
+    {
+        return sourceRecord.Attributes
+            .Where(attribute => !keyFields.Contains(attribute.Key, StringComparer.OrdinalIgnoreCase))
+            .Select(attribute => new KeyValuePair<string, object>(attribute.Key, attribute.Value));
+    }
+
+    private static async Task<KeyRegistrationValidationResult> ValidateKeyRegistrationAsync(
         DataverseConnection conn,
         string entityLogicalName,
         IReadOnlyList<string> keyFields,
@@ -233,23 +304,33 @@ internal sealed class DataverseTxcImportService : IDataPackageService
             new RetrieveEntityRequest
             {
                 LogicalName = entityLogicalName,
-                EntityFilters = EntityFilters.Entity,
+                EntityFilters = EntityFilters.All,
                 RetrieveAsIfPublished = true
             }, ct).ConfigureAwait(false);
 
+        var entityMetadata = response.EntityMetadata;
         var expected = new HashSet<string>(keyFields, StringComparer.OrdinalIgnoreCase);
-        foreach (var metadata in response.EntityMetadata?.Keys ?? Array.Empty<EntityKeyMetadata>())
+        if (expected.Count == 1 &&
+            entityMetadata?.PrimaryIdAttribute is { Length: > 0 } primaryIdAttribute &&
+            expected.Contains(primaryIdAttribute))
+        {
+            return new KeyRegistrationValidationResult(IsRegistered: true, UsesPrimaryKey: true);
+        }
+
+        foreach (var metadata in entityMetadata?.Keys ?? Array.Empty<EntityKeyMetadata>())
         {
             var keyAttributes = metadata.KeyAttributes ?? Array.Empty<string>();
             if (keyAttributes.Length == expected.Count &&
                 keyAttributes.All(expected.Contains))
             {
-                return true;
+                return new KeyRegistrationValidationResult(IsRegistered: true, UsesPrimaryKey: false);
             }
         }
 
-        return false;
+        return new KeyRegistrationValidationResult(IsRegistered: false, UsesPrimaryKey: false);
     }
+
+    private readonly record struct KeyRegistrationValidationResult(bool IsRegistered, bool UsesPrimaryKey);
 
     private static async Task ExecuteWithRetryAsync(
         DataverseConnection conn,
